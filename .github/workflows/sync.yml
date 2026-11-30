@@ -1,0 +1,58 @@
+name: Sync
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Version to tag after a passing sync, such as 0.2.0. Leave empty to only sync."
+        required: false
+        default: ""
+      bootstrap:
+        description: "First run only: also merge the fixes from hiimtmac/swift-foundation new-codable-fixes."
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    container: swift:6.4.3-noble
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Configure Git
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: Check the tag
+        if: inputs.tag != ''
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          echo "$TAG" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Tag must look like 0.2.0"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then echo "Tag $TAG already exists"; exit 1; fi
+      - name: Regenerate upstream and merge it
+        env:
+          BOOTSTRAP: ${{ inputs.bootstrap }}
+        run: |
+          if [ "$BOOTSTRAP" = true ]; then bash scripts/sync.sh --bootstrap; else bash scripts/sync.sh; fi
+      - name: Test
+        run: swift test
+      - name: Push
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          git push origin upstream main
+          if [ -n "$TAG" ]; then
+            upstream=$(grep -oE '[0-9a-f]{40}' UPSTREAM.md | head -1)
+            git tag -a "$TAG" -m "$TAG (upstream $upstream)"
+            git push origin "refs/tags/$TAG"
+          fi
